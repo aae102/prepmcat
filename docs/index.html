@@ -8985,4 +8985,582 @@ function updateGame(){if(!session||screen!=='game')return;let s=STAGES[session.s
 function tick(){if(!session||session.status!=='playing'||screen!=='game'){stopClock();return}let n=timeLeft(),duration=getMode().times[session.stage];if(n<=0){finishRound('time');return}by('clock').textContent=formatTime(n);by('timefill').style.width=Math.min(100,n/duration*100)+'%';by('clockStat').classList.toggle('urgent',n<=15);by('timebar').classList.toggle('urgent',n<=15)}
 function renderSummary(){stopClock();let t=getTrack(),m=getMode(),score=totalBanked(),best=save.records[recordKey(t.id,session.mode)]?.best||score;let elapsed=Math.round((session.finished-session.started)/60000);show(`<section class="summary panel"><div class="eyebrow">CAMPAIGN CLEARED · ${esc(m.name)}</div><h1>Attending energy.</h1><h2>${esc(t.name)}</h2><p class="quip">The board survived. Your pager did not.</p><div class="summaryStats"><div class="panel"><b>${score.toLocaleString()}</b><small>Banked points / 2,000</small></div><div class="panel"><b>${session.retries}</b><small>Rank retries</small></div><div class="panel"><b>${Math.round(session.totalHits/Math.max(1,session.totalGuesses)*100)}%</b><small>Guess accuracy</small></div></div><div class="reportRows">${session.completed.map(v=>`<div class="reportRow"><span>${STAGES[v.stage].name} · ${v.raw}/200 · ${v.attempts} attempt${v.attempts===1?'':'s'}</span><b>+${v.raw*STAGES[v.stage].mult}</b></div>`).join('')}</div><p class="mut small">Personal best: ${best.toLocaleString()} · ${elapsed} minute${elapsed===1?'':'s'} elapsed including breaks · ${session.totalHits} correct guesses across all attempts.</p><div class="actions"><button class="btn primary" id="otherTrack">Choose another specialty</button><button class="btn ghost" id="replay">Replay this specialty</button></div><p class="small" style="margin-top:12px">Game rank only. Not a medical credential. ${storageOK?'Progress saved on this browser.':'Storage unavailable; progress may not survive reload.'}</p></section>`,'summary');by('otherTrack').onclick=showHome;by('replay').onclick=()=>{let id=session.track;persist();session=null;showSetup(id)}}
 by('homeBtn').onclick=showHome;by('helpBtn').onclick=help;by('sourcesBtn').onclick=sources;by('modalClose').onclick=closeModal;modal.addEventListener('click',e=>{if(e.target===modal)closeModal()});document.addEventListener('keydown',e=>{if(modal.hidden)return;if(e.key==='Escape'){e.preventDefault();closeModal()}if(e.key==='Tab'){let els=[...modal.querySelectorAll('button,a[href]')];if(!els.length)return;if(e.shiftKey&&document.activeElement===els[0]){e.preventDefault();els.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===els.at(-1)){e.preventDefault();els[0].focus()}}});by('soundBtn').onclick=()=>{save.sound=!save.sound;updateSound();persist();if(save.sound)playTone('good')};document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session?.status==='playing'&&screen==='game')tick()});window.addEventListener('pagehide',()=>{if(session)persist()});readSave();updateSound();showHome();
-</script></body></html>
+</script> 
+<!-- RTL FULL-BOARD MASTERY UPDATE -->
+<style>
+#resetProgressBtn {
+  color: var(--red);
+  border-color: #773b49;
+}
+
+#resetProgressBtn:hover {
+  background: #40202d;
+  border-color: var(--red);
+}
+
+.masteryNotice {
+  border: 1px solid #536744;
+  background: #192b29;
+  color: var(--green);
+  border-radius: 12px;
+  padding: 12px 15px;
+  font-size: .85rem;
+  font-weight: 750;
+  margin: 12px 0;
+}
+
+@media(max-width:600px) {
+  .nav {
+    flex-wrap: wrap;
+  }
+
+  .navActions {
+    flex-wrap: wrap;
+  }
+
+  #resetProgressBtn {
+    font-size: .72rem;
+    padding: 7px 9px;
+  }
+}
+</style>
+
+<script>
+(function () {
+  'use strict';
+
+  // ==========================================
+  // FULL-BOARD MASTERY RULES
+  // ==========================================
+
+  MODES.standard.goals = [200, 200, 200, 200];
+  MODES.hard.goals = [200, 200, 200, 200];
+
+  STAGES.forEach(stage => {
+    stage.goal = 200;
+  });
+
+  const originalReviewAction = reviewAction;
+  const originalRenderReady = renderReady;
+  const originalRenderGame = renderGame;
+  const originalUpdateGame = updateGame;
+  const originalShowSetup = showSetup;
+  const originalRenderSummary = renderSummary;
+  const originalResume = resume;
+
+  function boardMastered() {
+    if (!session) return false;
+
+    return getBoard().a.every(
+      (_, index) => session.hits.includes(index)
+    );
+  }
+
+  // ==========================================
+  // RETRY THE SAME BOARD
+  // ==========================================
+
+  function retryCurrentBoard() {
+    stopClock();
+
+    // Preserve the previous successfully completed board.
+    // Remove the failed board's score.
+    session.stageScores =
+      session.stageScores.slice(0, session.part);
+
+    session.retries++;
+    session.attempt++;
+
+    session.status = 'ready';
+    session.hits = [];
+    session.strikes = 0;
+    session.log = [];
+    session.deadline = 0;
+    session.reason = '';
+    session.lastFeedback = '';
+    session.lastKind = 'neutral';
+
+    // Do not change stage, part or board order.
+    persist();
+    renderReady();
+  }
+
+  // ==========================================
+  // LOCK ALL PROGRESSION UNTIL 6/6
+  // ==========================================
+
+  reviewAction = function () {
+    if (!session || session.status !== 'review') {
+      return;
+    }
+
+    if (
+      !boardMastered() ||
+      session.stageScores[session.part] !== 100
+    ) {
+      retryCurrentBoard();
+      return;
+    }
+
+    // Both boards must have perfect scores
+    // before advancing to the next rank.
+    if (
+      session.part === 1 &&
+      !session.stageScores.every(score => score === 100)
+    ) {
+      return;
+    }
+
+    originalReviewAction();
+  };
+
+  // ==========================================
+  // UPDATED BOARD RESULTS
+  // ==========================================
+
+  reviewHTML = function () {
+    const correct = session.hits.length;
+    const total = getBoard().a.length;
+    const mastered = boardMastered();
+    const score = roundScore();
+    const last = session.part === 1;
+    const multiplier = STAGES[session.stage].mult;
+
+    let heading;
+    let message;
+    let next;
+
+    if (mastered) {
+      heading = 'Board mastered!';
+
+      if (!last) {
+        message =
+          'All six answers are correct. Your next board is unlocked.';
+        next = 'Next board →';
+      } else if (session.stage === 3) {
+        message =
+          'Every Attending board has been mastered. Campaign complete!';
+        next = 'Finish campaign';
+      } else {
+        message =
+          'Both boards mastered. Your next rank is unlocked.';
+        next =
+          'Advance to ' + STAGES[session.stage + 1].name;
+      }
+
+    } else {
+      heading =
+        session.reason === 'time'
+          ? 'Time’s up!'
+          : session.reason === 'strikes'
+          ? 'Three strikes!'
+          : 'Board incomplete.';
+
+      message =
+        'You must correctly identify all ' + total +
+        ' answers before advancing. Retry this same board. ' +
+        'Previously completed boards are safe.';
+
+      next = '↻ Retry this board';
+    }
+
+    return `
+      <section class="results" aria-label="Round results">
+
+        <div class="eyebrow">
+          ${mastered ? 'BOARD MASTERED' : 'PROGRESSION LOCKED'}
+          · ${correct}/${total} CORRECT
+        </div>
+
+        <h3>${esc(heading)}</h3>
+
+        <div style="
+          font-size:2.5rem;
+          font-weight:950;
+          color:${mastered ? 'var(--green)' : 'var(--red)'};
+          margin:10px 0;
+        ">
+          ${correct}/${total}
+        </div>
+
+        <div class="progress">
+          <div style="
+            width:${correct / total * 100}%;
+            background:${mastered ? 'var(--green)' : 'var(--red)'};
+          "></div>
+        </div>
+
+        <p style="margin-top:12px">
+          ${esc(message)}
+        </p>
+
+        <p style="margin-top:9px">
+          <strong>${score}/100</strong> raw points
+          · <strong>${score * multiplier}</strong> weighted points
+        </p>
+
+        ${
+          mastered
+            ? `<div class="masteryNotice">
+                 ✓ Board complete. Progression unlocked.
+               </div>`
+            : `<p style="color:var(--gold);margin-top:10px">
+                 🔒 Next board locked.
+                 ${total - correct} answer(s) missed.
+                 Points from this attempt will not be banked.
+               </p>`
+        }
+
+        <div class="actions">
+          <button class="btn primary" id="nextBoard">
+            ${esc(next)}
+          </button>
+
+          <button class="btn ghost" id="exitReview">
+            Save &amp; exit
+          </button>
+        </div>
+
+      </section>
+    `;
+  };
+
+  // ==========================================
+  // UPDATED READY SCREEN
+  // ==========================================
+
+  renderReady = function () {
+    originalRenderReady();
+
+    const description =
+      app.querySelector('.setup > p.mut');
+
+    if (description) {
+      description.textContent = session.part === 1
+        ? 'First board mastered. Clear all six answers on this board to unlock your next rank.'
+        : 'You must correctly identify every answer before moving to the next board.';
+    }
+
+    const notice = document.createElement('div');
+    notice.className = 'masteryNotice';
+
+    notice.textContent =
+      '🔒 Mastery required: 6/6 correct answers. Unlimited retries.';
+
+    const actions = app.querySelector('.setup .actions');
+
+    if (actions) {
+      actions.before(notice);
+    }
+  };
+
+  // ==========================================
+  // UPDATED SPECIALTY SETUP
+  // ==========================================
+
+  showSetup = function (id) {
+    originalShowSetup(id);
+
+    const description =
+      app.querySelector('.setup > p.mut');
+
+    if (description) {
+      description.textContent =
+        'Master every board before advancing. Two perfect boards are required to clear each rank.';
+    }
+
+    app.querySelectorAll('.mode').forEach(card => {
+      const details = card.querySelectorAll('small');
+
+      if (details[1]) {
+        details[1].textContent =
+          'Advancement: all 6 answers required';
+      }
+
+      if (details[2]) {
+        details[2].textContent =
+          'Unlimited retries · No skipping boards';
+      }
+    });
+
+    const rules = app.querySelectorAll('.rules div');
+
+    if (rules[1]) {
+      rules[1].textContent =
+        'Miss an answer? Retry the same board. Previously mastered boards remain complete.';
+    }
+
+    const notice = document.createElement('div');
+    notice.className = 'masteryNotice';
+
+    notice.textContent =
+      '48 correct answers across 8 boards are required to complete this specialty.';
+
+    const actions = app.querySelector('.setup .actions');
+
+    if (actions) {
+      actions.before(notice);
+    }
+  };
+
+  // ==========================================
+  // LIVE BOARD PROGRESS
+  // ==========================================
+
+  updateGame = function () {
+    originalUpdateGame();
+
+    if (!session || screen !== 'game') return;
+
+    const total = getBoard().a.length;
+    const correct = session.hits.length;
+    const remaining = total - correct;
+
+    const mobileTarget = by('mobileTarget');
+
+    if (mobileTarget) {
+      mobileTarget.textContent =
+        correct + '/' + total + ' correct · ' +
+        (remaining === 0 ? 'Mastered' : '🔒 Locked');
+    }
+
+    const targetText = by('targetText');
+
+    if (targetText) {
+      targetText.textContent = boardMastered()
+        ? '✓ Current board mastered.'
+        : remaining + ' more correct answer(s) required before advancing.';
+    }
+
+    const bankedText = by('bankedText');
+
+    if (
+      bankedText &&
+      session.status === 'review' &&
+      !boardMastered()
+    ) {
+      bankedText.textContent =
+        'Incomplete board. Retry required before these points can be banked.';
+    }
+  };
+
+  // ==========================================
+  // PREVENT END BOARD FROM BECOMING A SKIP
+  // ==========================================
+
+  renderGame = function (focus = false) {
+    originalRenderGame(focus);
+
+    const endButton = by('endBoard');
+
+    if (endButton) {
+      endButton.textContent = 'End & retry';
+
+      endButton.onclick = function () {
+        if (
+          confirm(
+            'End this attempt? You must replay this same board before advancing.'
+          )
+        ) {
+          finishRound('ended');
+        }
+      };
+    }
+  };
+
+  // ==========================================
+  // UPDATED CAMPAIGN SUMMARY
+  // ==========================================
+
+  renderSummary = function () {
+    originalRenderSummary();
+
+    const retryLabel = app.querySelector(
+      '.summaryStats .panel:nth-child(2) small'
+    );
+
+    if (retryLabel) {
+      retryLabel.textContent = 'Board retries';
+    }
+  };
+
+  // ==========================================
+  // UPDATED HOW TO PLAY
+  // ==========================================
+
+  help = function () {
+    openModal('Run the List — Mastery Rules', `
+      <p>
+        Pick your specialty and work your way from Intern
+        to Attending.
+      </p>
+
+      <ul>
+        <li>Every specialty contains eight boards.</li>
+
+        <li>
+          <strong>All six answers must be correct
+          before you can advance.</strong>
+        </li>
+
+        <li>Three incorrect guesses end your attempt.</li>
+
+        <li>Running out of time ends your attempt.</li>
+
+        <li>
+          Incomplete boards must be replayed.
+          There is no limit on retries.
+        </li>
+
+        <li>
+          Previously completed boards remain complete.
+        </li>
+
+        <li>
+          Two mastered boards unlock the next rank.
+        </li>
+
+        <li>
+          On Service gives you more time.
+          Night Float gives you less time.
+        </li>
+
+        <li>
+          Duplicate guesses do not cost additional strikes.
+        </li>
+
+        <li>
+          Your progress is automatically saved in your browser
+          when storage is available.
+        </li>
+
+        <li>
+          Use Reset Progress to erase all campaign progress,
+          specialty records and personal bests.
+        </li>
+      </ul>
+
+      <p>
+        The board is curated. A medically valid answer
+        may not be one of the six selected answers.
+      </p>
+
+      <p style="color:var(--gold)">
+        8 boards. 48 answers. No shortcuts.
+      </p>
+    `);
+  };
+
+  by('helpBtn').onclick = help;
+
+  // ==========================================
+  // RESET ALL SAVED PROGRESS
+  // ==========================================
+
+  const resetButton = document.createElement('button');
+
+  resetButton.id = 'resetProgressBtn';
+  resetButton.className = 'btn tiny ghost';
+  resetButton.textContent = '↻ Reset Progress';
+
+  document.querySelector('.navActions')
+    .appendChild(resetButton);
+
+  resetButton.onclick = function () {
+    openModal('Reset all progress?', `
+      <p>
+        This will permanently reset your RTL game progress
+        saved in this browser.
+      </p>
+
+      <ul>
+        <li>All completed specialties</li>
+        <li>Current campaign</li>
+        <li>All unlocked ranks</li>
+        <li>Personal best scores</li>
+        <li>All saved answers and attempts</li>
+      </ul>
+
+      <p>Your sound preference will be preserved.</p>
+
+      <button class="btn primary" id="confirmReset">
+        Yes, reset everything
+      </button>
+    `);
+
+    by('confirmReset').onclick = function () {
+      stopClock();
+
+      session = null;
+      selected = null;
+      mode = 'standard';
+
+      save.records = {};
+      save.active = null;
+
+      // Replace the saved data with a fresh game state.
+      persist();
+
+      closeModal();
+      showHome();
+
+      openModal('Progress reset', `
+        <p>
+          ${
+            storageOK
+              ? 'All saved campaign progress has been cleared.'
+              : 'Current progress is cleared, but browser storage could not be updated.'
+          }
+        </p>
+        <p>
+          Every specialty is available for a fresh start
+          at Intern rank.
+        </p>
+      `);
+    };
+  };
+
+  // ==========================================
+  // HANDLE SAVES FROM THE OLD SCORING SYSTEM
+  // ==========================================
+
+  resume = function () {
+    const active = save.active;
+
+    if (active && valid(active)) {
+
+      const incompletePriorRank =
+        active.completed.some(rank =>
+          rank.raw !== 200 ||
+          !Array.isArray(rank.boards) ||
+          rank.boards.length !== 2 ||
+          rank.boards.some(score => score !== 100)
+        );
+
+      const incompletePriorBoard =
+        active.part === 1 &&
+        active.stageScores[0] !== 100;
+
+      if (incompletePriorRank || incompletePriorBoard) {
+        if (
+          confirm(
+            'This campaign used the old advancement rules. Restart this specialty under the new 6/6 mastery rules?'
+          )
+        ) {
+          startCampaign(active.track, active.mode);
+        }
+
+        return;
+      }
+    }
+
+    originalResume();
+  };
+
+  // Refresh the homepage with the new rules.
+  showHome();
+
+})();
+</script>
+
+</body></html>
